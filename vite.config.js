@@ -6,6 +6,7 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
     port: 5173,
+    allowedHosts: ['sb-5w4s4cfa8bqh.vercel.run'],
     proxy: {
       '/api': {
         target: 'http://localhost:3000',

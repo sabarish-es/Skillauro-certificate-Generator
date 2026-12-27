@@ -162,33 +162,6 @@ export function LoginView({ onLoginSuccess, onOpenVerify }) {
               </button>
             </form>
 
-            <div className="mt-6 pt-5 border-t border-slate-100 rounded-xl bg-amber-50/70 border border-amber-200/70 p-3.5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="text-xs text-amber-900 leading-relaxed">
-                  <span className="font-semibold">Initial Admin:</span>{' '}
-                  <code className="font-mono bg-white/80 px-1.5 py-0.5 rounded border border-amber-200">
-                    admin@ska.edu
-                  </code>{' '}
-                  /{' '}
-                  <code className="font-mono bg-white/80 px-1.5 py-0.5 rounded border border-amber-200">
-                    Admin@123
-                  </code>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEmail('admin@ska.edu');
-                    setPassword('Admin@123');
-                  }}
-                  className="shrink-0 text-[11px] font-semibold text-amber-800 hover:text-amber-950 underline cursor-pointer"
-                >
-                  Fill
-                </button>
-              </div>
-              <p className="text-[11px] text-amber-700 mt-1">
-                Change this password anytime in Settings → Account Security.
-              </p>
-            </div>
           </div>
         </div>
       </div>
