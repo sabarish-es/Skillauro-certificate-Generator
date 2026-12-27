@@ -1,0 +1,95 @@
+{
+  "secret": "378570883fc3046065535c32acd2985a9b1cdf4ceff571166c1ebca2c584564e",
+  "users": [
+    {
+      "id": "user-admin-1",
+      "name": "SKA Administrator",
+      "email": "admin@ska.edu",
+      "role": "admin",
+      "passwordHash": "da9f62b7996212c4f2b8302a5384b55c:22baed97229fcfb0742233f25c625ff7ed5c1d36ed22ffcfc800685f468e0ea3879ff2f01ff6dddc6c04ef88c9587fe190c1b0adacf184495c4a538b552a5cea",
+      "createdAt": "2026-12-24T14:36:15.314Z"
+    }
+  ],
+  "settings": {
+    "organizationName": "Skillauro",
+    "spreadsheetUrl": "https://docs.google.com/spreadsheets/d/1yKZohOidtXI_Nr3hMT4wMSTewIi89vOSi2ETnTBF7Wc/edit?usp=sharing",
+    "spreadsheetId": "1yKZohOidtXI_Nr3hMT4wMSTewIi89vOSi2ETnTBF7Wc",
+    "sheetName": "Sheet1",
+    "gid": "0",
+    "webhookUrl": "",
+    "googleClientId": "",
+    "verifyBaseUrl": "",
+    "defaultSignatory": "Authorized Signatory",
+    "defaultSignatoryTitle": "Skillauro"
+  },
+  "records": [
+    {
+      "id": "rec-be67c499",
+      "name": "Sabarish E",
+      "course": "Pythonfullstack",
+      "certificateId": "SKL-PY-001",
+      "startDate": "23-12-2026",
+      "endDate": "23-12-2027",
+      "performanceRating": "5",
+      "grade": "A+",
+      "certificateType": "COURSE COMPLETION",
+      "syncStatus": "synced",
+      "source": "google_sheet",
+      "lastSyncedAt": "2026-12-24T15:56:37.056Z",
+      "syncError": null,
+      "createdAt": "2026-12-24T15:53:10.856Z",
+      "updatedAt": "2026-12-24T15:56:37.056Z"
+    },
+    {
+      "id": "rec-sample-1",
+      "name": "Aarav Sharma",
+      "course": "Full Stack Web Development",
+      "certificateId": "SKA-CC-0001",
+      "startDate": "2026-09-01",
+      "endDate": "2026-11-30",
+      "performanceRating": "Excellent (5/5)",
+      "grade": "A+",
+      "certificateType": "Course Completion",
+      "syncStatus": "pending",
+      "source": "sample",
+      "lastSyncedAt": null,
+      "syncError": null,
+      "createdAt": "2026-12-24T14:36:15.314Z",
+      "updatedAt": "2026-12-24T14:36:15.314Z"
+    },
+    {
+      "id": "rec-sample-2",
+      "name": "Priya Nair",
+      "course": "UI/UX Product Design Internship",
+      "certificateId": "SKA-IN-0001",
+      "startDate": "2026-10-01",
+      "endDate": "2026-12-15",
+      "performanceRating": "Outstanding (5/5)",
+      "grade": "A+",
+      "certificateType": "Internship",
+      "syncStatus": "pending",
+      "source": "sample",
+      "lastSyncedAt": null,
+      "syncError": null,
+      "createdAt": "2026-12-24T14:36:15.314Z",
+      "updatedAt": "2026-12-24T14:36:15.314Z"
+    },
+    {
+      "id": "rec-sample-3",
+      "name": "Rohan Verma",
+      "course": "Data Science & Machine Learning",
+      "certificateId": "SKA-CC-0002",
+      "startDate": "2026-08-15",
+      "endDate": "2026-11-15",
+      "performanceRating": "Very Good (4/5)",
+      "grade": "A",
+      "certificateType": "Course Completion",
+      "syncStatus": "pending",
+      "source": "sample",
+      "lastSyncedAt": null,
+      "syncError": null,
+      "createdAt": "2026-12-24T14:36:15.314Z",
+      "updatedAt": "2026-12-24T14:36:15.314Z"
+    }
+  ]
+}
