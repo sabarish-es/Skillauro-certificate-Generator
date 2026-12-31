@@ -951,7 +951,11 @@ app.use('/api', (_req, res) => {
   res.status(404).json({ error: 'API endpoint not found.' });
 });
 
-app.listen(PORT, () => {
-  console.log(`SKA Certificate Studio server running at http://localhost:${PORT}`);
-  console.log(`Data store: ${DB_FILE}`);
-});
+export { app };
+
+if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+  app.listen(PORT, () => {
+    console.log(`SKA Certificate Studio server running at http://localhost:${PORT}`);
+    console.log(`Data store: ${DB_FILE}`);
+  });
+}

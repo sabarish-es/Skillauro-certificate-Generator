@@ -135,7 +135,7 @@ function buildSkillauroLandscapeCourseSvg(msmeRegNo = DEFAULT_MSME_REG_NO) {
     <rect x="0" y="0" width="248" height="54" rx="10" fill="#F4F8FF" stroke="#CBDBF5" stroke-width="1.6"/>
     <circle cx="27" cy="27" r="15" fill="#0066FF" opacity="0.14"/>
     <text x="27" y="32" text-anchor="middle" font-family="Inter, sans-serif" font-size="14" font-weight="800" fill="#0052CC">&#x2605;</text>
-    <text x="52" y="21" font-family="Inter, sans-serif" font-size="9.5" font-weight="800" fill="#0052CC" letter-spacing="1.4">ISO STANDARD EXCELLENCE</text>
+    <text x="52" y="21" font-family="Inter, sans-serif" font-size="9.5" font-weight="800" fill="#0052CC" letter-spacing="1.4">SKILLAURO CERTIFICATE</text>
     <text x="52" y="39" font-family="Inter, sans-serif" font-size="11.5" font-weight="700" fill="#061A3E">Verified Skill Credential</text>
   </g>
 
