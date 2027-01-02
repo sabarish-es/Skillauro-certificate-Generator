@@ -8,17 +8,19 @@
     "build": "vite build",
     "preview": "vite preview",
     "start": "node server.mjs",
-    "dev:server": "node server.mjs"
+    "dev:server": "node --env-file-if-exists=.env.development.local server.mjs"
   },
   "dependencies": {
     "@vercel/analytics": "^2.0.1",
     "cors": "^2.8.5",
+    "drizzle-orm": "^0.45.4",
     "express": "^5.1.0",
     "jspdf": "^3.0.1",
     "jsqr": "^1.4.0",
     "jszip": "^3.10.1",
     "lucide-react": "^0.511.0",
     "pdfjs-dist": "^5.3.31",
+    "pg": "^8.23.1",
     "qrcode": "^1.5.4",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
