@@ -1,5 +1,3 @@
-import { app } from '../../server.mjs';
+import { createApiHandler } from '../../vercel-handler.mjs';
 
-export default function handler(req, res) {
-  return app(req, res);
-}
+export default createApiHandler('/api/auth');

@@ -4,6 +4,12 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import {
+  loadRequestState,
+  requestState,
+  saveRequestState,
+  StateConflictError,
+} from './app-state-store.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -13,6 +19,7 @@ const DATA_DIR = path.join(__dirname, 'data');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
 const DIST_DIR = path.join(__dirname, 'dist');
 const COOKIE_NAME = 'ska_session';
+const isHosted = process.env.VERCEL === '1' || process.env.NODE_ENV === 'production' || Boolean(process.env.AWS_LAMBDA_FUNCTION_NAME);
 
 const DEFAULT_SPREADSHEET_ID = '1yKZohOidtXI_Nr3hMT4wMSTewIi89vOSi2ETnTBF7Wc';
 const DEFAULT_SPREADSHEET_URL = `https://docs.google.com/spreadsheets/d/${DEFAULT_SPREADSHEET_ID}/edit?usp=sharing`;
@@ -126,11 +133,13 @@ function createInitialDb() {
 }
 
 function loadDb() {
-  if (!fs.existsSync(DATA_DIR)) {
+  if (!fs.existsSync(DATA_DIR) && !isHosted) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
   }
   if (!fs.existsSync(DB_FILE)) {
+    if (isHosted) throw new Error('Packaged application seed is unavailable.');
     const initial = createInitialDb();
+    fs.mkdirSync(DATA_DIR, { recursive: true });
     fs.writeFileSync(DB_FILE, JSON.stringify(initial, null, 2), 'utf8');
     return initial;
   }
@@ -143,29 +152,38 @@ function loadDb() {
     if (!parsed.settings) parsed.settings = createInitialDb().settings;
     return parsed;
   } catch (err) {
-    console.error('Failed to read DB, initializing backup:', err.message);
-    const fallback = createInitialDb();
-    fs.writeFileSync(DB_FILE, JSON.stringify(fallback, null, 2), 'utf8');
-    return fallback;
+    console.error('Failed to read DB seed:', err.name);
+    if (isHosted) throw new Error('Packaged application seed could not be read.');
+    return createInitialDb();
   }
 }
 
 let db = loadDb();
 
-function saveDb() {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+function getDb() {
+  return requestState.getStore()?.state ?? db;
+}
+
+async function saveDb() {
+  const context = requestState.getStore();
+  if (context?.persistent) {
+    await saveRequestState(context);
+    return;
   }
+  if (isHosted) throw new Error('Persistent application storage is unavailable.');
+  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+  const state = getDb();
   const tmpFile = `${DB_FILE}.tmp`;
-  fs.writeFileSync(tmpFile, JSON.stringify(db, null, 2), 'utf8');
+  fs.writeFileSync(tmpFile, JSON.stringify(state, null, 2), 'utf8');
   fs.renameSync(tmpFile, DB_FILE);
+  db = structuredClone(state);
 }
 
 function signToken(payload) {
   const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
   const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
   const sig = crypto
-    .createHmac('sha256', db.secret)
+    .createHmac('sha256', getDb().secret)
     .update(`${header}.${body}`)
     .digest('base64url');
   return `${header}.${body}.${sig}`;
@@ -177,7 +195,7 @@ function verifyToken(token) {
   if (parts.length !== 3) return null;
   const [header, body, sig] = parts;
   const expected = crypto
-    .createHmac('sha256', db.secret)
+    .createHmac('sha256', getDb().secret)
     .update(`${header}.${body}`)
     .digest('base64url');
   const sigBuf = Buffer.from(sig);
@@ -218,7 +236,7 @@ function getAuthenticatedUser(req) {
   }
   const payload = verifyToken(token);
   if (!payload) return null;
-  const user = db.users.find((u) => u.id === payload.sub);
+  const user = getDb().users.find((u) => u.id === payload.sub);
   if (!user) return null;
   return {
     id: user.id,
@@ -362,8 +380,8 @@ let sheetCache = {
 };
 
 async function fetchLiveSheet({ spreadsheetId, gid = '0', force = false } = {}) {
-  const id = spreadsheetId || db.settings.spreadsheetId || DEFAULT_SPREADSHEET_ID;
-  const tabGid = String(gid || db.settings.gid || '0');
+  const id = spreadsheetId || getDb().settings.spreadsheetId || DEFAULT_SPREADSHEET_ID;
+  const tabGid = String(gid || getDb().settings.gid || '0');
   const cacheKey = `${id}:${tabGid}`;
   if (!force && sheetCache.key === cacheKey && Date.now() - sheetCache.fetchedAt < 10_000 && sheetCache.data) {
     return sheetCache.data;
@@ -478,27 +496,36 @@ function sanitizeRecordInput(body = {}) {
 const app = express();
 app.use(cors({ origin: true, credentials: true }));
 app.use(express.json({ limit: '5mb' }));
+app.use(async (_req, res, next) => {
+  try {
+    const context = await loadRequestState(loadDb, isHosted);
+    return requestState.run(context, () => next());
+  } catch (error) {
+    console.error('[api] Persistent storage unavailable:', error.name);
+    return res.status(503).json({ error: 'Application storage is temporarily unavailable.' });
+  }
+});
 
 // Health & Public Info
 app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,
     service: 'ska-certificate-studio',
-    spreadsheetId: db.settings.spreadsheetId,
-    webhookConfigured: Boolean(db.settings.webhookUrl),
-    recordCount: db.records.length,
+    spreadsheetId: getDb().settings.spreadsheetId,
+    webhookConfigured: Boolean(getDb().settings.webhookUrl),
+    recordCount: getDb().records.length,
     timestamp: new Date().toISOString(),
   });
 });
 
 app.get('/api/public/info', (_req, res) => {
   res.json({
-    organizationName: db.settings.organizationName || 'Skillauro',
+    organizationName: getDb().settings.organizationName || 'Skillauro',
     msmeRegNo: 'UDYAM-TN-21-0057427',
-    spreadsheetId: db.settings.spreadsheetId,
-    verifyBaseUrl: db.settings.verifyBaseUrl || '',
-    defaultSignatory: db.settings.defaultSignatory || 'Authorized Signatory',
-    defaultSignatoryTitle: db.settings.defaultSignatoryTitle || 'Skillauro',
+    spreadsheetId: getDb().settings.spreadsheetId,
+    verifyBaseUrl: getDb().settings.verifyBaseUrl || '',
+    defaultSignatory: getDb().settings.defaultSignatory || 'Authorized Signatory',
+    defaultSignatoryTitle: getDb().settings.defaultSignatoryTitle || 'Skillauro',
   });
 });
 
@@ -509,7 +536,7 @@ app.get('/api/public/verify/:certificateId', async (req, res) => {
     return res.status(400).json({ verified: false, error: 'Certificate ID is required.' });
   }
 
-  const localMatch = db.records.find((r) => normalizeCertId(r.certificateId) === certId);
+  const localMatch = getDb().records.find((r) => normalizeCertId(r.certificateId) === certId);
   let sheetMatch = null;
   let sheetError = null;
 
@@ -539,7 +566,7 @@ app.get('/api/public/verify/:certificateId', async (req, res) => {
     checkedSheet: !sheetError,
     sheetError,
     verifiedAt: new Date().toISOString(),
-    organizationName: db.settings.organizationName || 'SKA Academy',
+    organizationName: getDb().settings.organizationName || 'SKA Academy',
     certificate: {
       name: match.name,
       course: match.course,
@@ -559,7 +586,7 @@ app.get('/api/public/verify/:certificateId', async (req, res) => {
 app.post('/api/auth/login', (req, res) => {
   const { email, password } = req.body || {};
   const normalizedEmail = String(email || '').trim().toLowerCase();
-  const user = db.users.find((u) => u.email.toLowerCase() === normalizedEmail);
+  const user = getDb().users.find((u) => u.email.toLowerCase() === normalizedEmail);
   if (!user || !verifyPassword(password, user.passwordHash)) {
     return res.status(401).json({ error: 'Invalid email or password.' });
   }
@@ -594,9 +621,9 @@ app.get('/api/auth/me', requireAuth, (req, res) => {
   res.json({ user: req.user });
 });
 
-app.post('/api/auth/change-password', requireAuth, (req, res) => {
+app.post('/api/auth/change-password', requireAuth, async (req, res) => {
   const { currentPassword, newPassword } = req.body || {};
-  const user = db.users.find((u) => u.id === req.user.id);
+  const user = getDb().users.find((u) => u.id === req.user.id);
   if (!user) return res.status(404).json({ error: 'User not found.' });
   if (!verifyPassword(currentPassword, user.passwordHash)) {
     return res.status(400).json({ error: 'Current password is incorrect.' });
@@ -605,13 +632,13 @@ app.post('/api/auth/change-password', requireAuth, (req, res) => {
     return res.status(400).json({ error: 'New password must be at least 6 characters.' });
   }
   user.passwordHash = hashPassword(newPassword);
-  saveDb();
+  await saveDb();
   res.json({ ok: true });
 });
 
 app.get('/api/auth/users', requireAuth, (_req, res) => {
   res.json({
-    users: db.users.map((u) => ({
+    users: getDb().users.map((u) => ({
       id: u.id,
       name: u.name,
       email: u.email,
@@ -621,7 +648,7 @@ app.get('/api/auth/users', requireAuth, (_req, res) => {
   });
 });
 
-app.post('/api/auth/users', requireAuth, (req, res) => {
+app.post('/api/auth/users', requireAuth, async (req, res) => {
   if (req.user.role !== 'admin') {
     return res.status(403).json({ error: 'Only admins can add users.' });
   }
@@ -630,7 +657,7 @@ app.post('/api/auth/users', requireAuth, (req, res) => {
   if (!name || !cleanEmail || !password || String(password).length < 6) {
     return res.status(400).json({ error: 'Name, valid email, and password (6+ chars) are required.' });
   }
-  if (db.users.some((u) => u.email.toLowerCase() === cleanEmail)) {
+  if (getDb().users.some((u) => u.email.toLowerCase() === cleanEmail)) {
     return res.status(409).json({ error: 'An account with this email already exists.' });
   }
   const newUser = {
@@ -641,8 +668,8 @@ app.post('/api/auth/users', requireAuth, (req, res) => {
     passwordHash: hashPassword(password),
     createdAt: new Date().toISOString(),
   };
-  db.users.push(newUser);
-  saveDb();
+  getDb().users.push(newUser);
+  await saveDb();
   res.status(201).json({
     user: {
       id: newUser.id,
@@ -654,59 +681,59 @@ app.post('/api/auth/users', requireAuth, (req, res) => {
   });
 });
 
-app.delete('/api/auth/users/:id', requireAuth, (req, res) => {
+app.delete('/api/auth/users/:id', requireAuth, async (req, res) => {
   if (req.user.role !== 'admin') {
     return res.status(403).json({ error: 'Only admins can remove users.' });
   }
   if (req.params.id === req.user.id) {
     return res.status(400).json({ error: 'You cannot delete your own active account.' });
   }
-  const before = db.users.length;
-  db.users = db.users.filter((u) => u.id !== req.params.id);
-  if (db.users.length === before) return res.status(404).json({ error: 'User not found.' });
-  saveDb();
+  const before = getDb().users.length;
+  getDb().users = getDb().users.filter((u) => u.id !== req.params.id);
+  if (getDb().users.length === before) return res.status(404).json({ error: 'User not found.' });
+  await saveDb();
   res.json({ ok: true });
 });
 
 // Settings routes
 app.get('/api/settings', requireAuth, (_req, res) => {
-  res.json({ settings: db.settings });
+  res.json({ settings: getDb().settings });
 });
 
-app.put('/api/settings', requireAuth, (req, res) => {
+app.put('/api/settings', requireAuth, async (req, res) => {
   const input = req.body || {};
-  const nextUrl = input.spreadsheetUrl !== undefined ? String(input.spreadsheetUrl).trim() : db.settings.spreadsheetUrl;
-  const extractedId = extractSpreadsheetId(input.spreadsheetId || nextUrl) || db.settings.spreadsheetId;
+  const nextUrl = input.spreadsheetUrl !== undefined ? String(input.spreadsheetUrl).trim() : getDb().settings.spreadsheetUrl;
+  const extractedId = extractSpreadsheetId(input.spreadsheetId || nextUrl) || getDb().settings.spreadsheetId;
   const extractedGid = input.gid !== undefined ? String(input.gid).trim() : extractGid(nextUrl);
 
-  db.settings = {
-    ...db.settings,
+  getDb().settings = {
+    ...getDb().settings,
     organizationName:
-      input.organizationName !== undefined ? String(input.organizationName).trim() : db.settings.organizationName,
+      input.organizationName !== undefined ? String(input.organizationName).trim() : getDb().settings.organizationName,
     spreadsheetUrl: nextUrl,
     spreadsheetId: extractedId,
-    sheetName: input.sheetName !== undefined ? String(input.sheetName).trim() || 'Sheet1' : db.settings.sheetName,
+    sheetName: input.sheetName !== undefined ? String(input.sheetName).trim() || 'Sheet1' : getDb().settings.sheetName,
     gid: extractedGid || '0',
-    webhookUrl: input.webhookUrl !== undefined ? String(input.webhookUrl).trim() : db.settings.webhookUrl,
-    googleClientId: input.googleClientId !== undefined ? String(input.googleClientId).trim() : db.settings.googleClientId,
-    verifyBaseUrl: input.verifyBaseUrl !== undefined ? String(input.verifyBaseUrl).trim().replace(/\/+$/, '') : db.settings.verifyBaseUrl,
+    webhookUrl: input.webhookUrl !== undefined ? String(input.webhookUrl).trim() : getDb().settings.webhookUrl,
+    googleClientId: input.googleClientId !== undefined ? String(input.googleClientId).trim() : getDb().settings.googleClientId,
+    verifyBaseUrl: input.verifyBaseUrl !== undefined ? String(input.verifyBaseUrl).trim().replace(/\/+$/, '') : getDb().settings.verifyBaseUrl,
     defaultSignatory:
-      input.defaultSignatory !== undefined ? String(input.defaultSignatory).trim() : db.settings.defaultSignatory,
+      input.defaultSignatory !== undefined ? String(input.defaultSignatory).trim() : getDb().settings.defaultSignatory,
     defaultSignatoryTitle:
       input.defaultSignatoryTitle !== undefined
         ? String(input.defaultSignatoryTitle).trim()
-        : db.settings.defaultSignatoryTitle,
+        : getDb().settings.defaultSignatoryTitle,
   };
   sheetCache = { key: '', fetchedAt: 0, data: null };
-  saveDb();
-  res.json({ settings: db.settings });
+  await saveDb();
+  res.json({ settings: getDb().settings });
 });
 
 // Records routes
 app.get('/api/records', requireAuth, (_req, res) => {
   res.json({
     columns: SHEET_COLUMNS,
-    records: db.records,
+    records: getDb().records,
   });
 });
 
@@ -716,20 +743,20 @@ app.post('/api/records', requireAuth, async (req, res) => {
     return res.status(400).json({ error: 'Name, Course, and Certificate ID are required.' });
   }
   const now = new Date().toISOString();
-  const existingIdx = db.records.findIndex(
+  const existingIdx = getDb().records.findIndex(
     (r) => normalizeCertId(r.certificateId) === normalizeCertId(cleaned.certificateId),
   );
 
   let record;
   if (existingIdx >= 0) {
     record = {
-      ...db.records[existingIdx],
+      ...getDb().records[existingIdx],
       ...cleaned,
       syncStatus: req.body.syncStatus || 'pending',
-      source: db.records[existingIdx].source === 'sample' ? 'app' : db.records[existingIdx].source,
+      source: getDb().records[existingIdx].source === 'sample' ? 'app' : getDb().records[existingIdx].source,
       updatedAt: now,
     };
-    db.records[existingIdx] = record;
+    getDb().records[existingIdx] = record;
   } else {
     record = {
       id: `rec-${crypto.randomUUID().slice(0, 8)}`,
@@ -741,13 +768,13 @@ app.post('/api/records', requireAuth, async (req, res) => {
       createdAt: now,
       updatedAt: now,
     };
-    db.records.unshift(record);
+    getDb().records.unshift(record);
   }
 
   let webhookResult = null;
-  if (req.body.syncNow && db.settings.webhookUrl && req.body.syncStatus !== 'synced') {
+  if (req.body.syncNow && getDb().settings.webhookUrl && req.body.syncStatus !== 'synced') {
     try {
-      await pushRecordToWebhook(db.settings.webhookUrl, record, db.settings.sheetName);
+      await pushRecordToWebhook(getDb().settings.webhookUrl, record, getDb().settings.sheetName);
       record.syncStatus = 'synced';
       record.lastSyncedAt = new Date().toISOString();
       record.syncError = null;
@@ -759,39 +786,39 @@ app.post('/api/records', requireAuth, async (req, res) => {
     }
   }
 
-  saveDb();
+  await saveDb();
   res.status(existingIdx >= 0 ? 200 : 201).json({ record, webhookResult });
 });
 
-app.put('/api/records/:id', requireAuth, (req, res) => {
-  const idx = db.records.findIndex(
+app.put('/api/records/:id', requireAuth, async (req, res) => {
+  const idx = getDb().records.findIndex(
     (r) => r.id === req.params.id || normalizeCertId(r.certificateId) === normalizeCertId(req.params.id),
   );
   if (idx === -1) return res.status(404).json({ error: 'Record not found.' });
-  const cleaned = sanitizeRecordInput({ ...db.records[idx], ...req.body });
-  db.records[idx] = {
-    ...db.records[idx],
+  const cleaned = sanitizeRecordInput({ ...getDb().records[idx], ...req.body });
+  getDb().records[idx] = {
+    ...getDb().records[idx],
     ...cleaned,
     syncStatus: req.body.syncStatus || 'pending',
-    lastSyncedAt: req.body.syncStatus === 'synced' ? new Date().toISOString() : db.records[idx].lastSyncedAt,
-    syncError: req.body.syncStatus === 'synced' ? null : db.records[idx].syncError,
+    lastSyncedAt: req.body.syncStatus === 'synced' ? new Date().toISOString() : getDb().records[idx].lastSyncedAt,
+    syncError: req.body.syncStatus === 'synced' ? null : getDb().records[idx].syncError,
     updatedAt: new Date().toISOString(),
   };
-  saveDb();
-  res.json({ record: db.records[idx] });
+  await saveDb();
+  res.json({ record: getDb().records[idx] });
 });
 
-app.delete('/api/records/:id', requireAuth, (req, res) => {
-  const before = db.records.length;
-  db.records = db.records.filter(
+app.delete('/api/records/:id', requireAuth, async (req, res) => {
+  const before = getDb().records.length;
+  getDb().records = getDb().records.filter(
     (r) => r.id !== req.params.id && normalizeCertId(r.certificateId) !== normalizeCertId(req.params.id),
   );
-  if (db.records.length === before) return res.status(404).json({ error: 'Record not found.' });
-  saveDb();
+  if (getDb().records.length === before) return res.status(404).json({ error: 'Record not found.' });
+  await saveDb();
   res.json({ ok: true });
 });
 
-app.post('/api/records/bulk-import', requireAuth, (req, res) => {
+app.post('/api/records/bulk-import', requireAuth, async (req, res) => {
   const incoming = Array.isArray(req.body?.records) ? req.body.records : [];
   const now = new Date().toISOString();
   let added = 0;
@@ -800,12 +827,12 @@ app.post('/api/records/bulk-import', requireAuth, (req, res) => {
   incoming.forEach((item) => {
     const cleaned = sanitizeRecordInput(item);
     if (!cleaned.certificateId && !cleaned.name) return;
-    const idx = db.records.findIndex(
+    const idx = getDb().records.findIndex(
       (r) => cleaned.certificateId && normalizeCertId(r.certificateId) === normalizeCertId(cleaned.certificateId),
     );
     if (idx >= 0) {
-      db.records[idx] = {
-        ...db.records[idx],
+      getDb().records[idx] = {
+        ...getDb().records[idx],
         ...cleaned,
         syncStatus: 'synced',
         source: 'google_sheet',
@@ -815,7 +842,7 @@ app.post('/api/records/bulk-import', requireAuth, (req, res) => {
       };
       updated++;
     } else {
-      db.records.unshift({
+      getDb().records.unshift({
         id: `rec-${crypto.randomUUID().slice(0, 8)}`,
         ...cleaned,
         syncStatus: 'synced',
@@ -829,15 +856,15 @@ app.post('/api/records/bulk-import', requireAuth, (req, res) => {
     }
   });
 
-  saveDb();
-  res.json({ added, updated, total: db.records.length, records: db.records });
+  await saveDb();
+  res.json({ added, updated, total: getDb().records.length, records: getDb().records });
 });
 
 // Live Google Sheet read-only CSV fetch (server-side proxy avoids CORS!)
 app.post('/api/sheet/fetch', requireAuth, async (req, res) => {
   try {
-    const spreadsheetId = extractSpreadsheetId(req.body?.spreadsheetUrl || req.body?.spreadsheetId) || db.settings.spreadsheetId;
-    const gid = req.body?.gid !== undefined ? String(req.body.gid) : db.settings.gid || '0';
+    const spreadsheetId = extractSpreadsheetId(req.body?.spreadsheetUrl || req.body?.spreadsheetId) || getDb().settings.spreadsheetId;
+    const gid = req.body?.gid !== undefined ? String(req.body.gid) : getDb().settings.gid || '0';
     const data = await fetchLiveSheet({ spreadsheetId, gid, force: true });
     res.json({ ok: true, ...data });
   } catch (err) {
@@ -857,7 +884,7 @@ app.get('/api/sheet/lookup/:certificateId', requireAuth, async (req, res) => {
   } catch (err) {
     sheetError = err.message;
   }
-  const localRecord = db.records.find((r) => normalizeCertId(r.certificateId) === certId) || null;
+  const localRecord = getDb().records.find((r) => normalizeCertId(r.certificateId) === certId) || null;
   if (!sheetRecord && !localRecord) {
     return res.json({
       found: false,
@@ -875,7 +902,7 @@ app.get('/api/sheet/lookup/:certificateId', requireAuth, async (req, res) => {
 
 // Push one or all pending records to Apps Script Webhook
 app.post('/api/sheet/push', requireAuth, async (req, res) => {
-  const webhookUrl = String(req.body?.webhookUrl || db.settings.webhookUrl || '').trim();
+  const webhookUrl = String(req.body?.webhookUrl || getDb().settings.webhookUrl || '').trim();
   if (!webhookUrl) {
     return res.status(400).json({
       ok: false,
@@ -884,11 +911,11 @@ app.post('/api/sheet/push', requireAuth, async (req, res) => {
   }
   const ids = Array.isArray(req.body?.recordIds) ? req.body.recordIds : null;
   const targets = ids
-    ? db.records.filter((r) => ids.includes(r.id) || ids.includes(r.certificateId))
-    : db.records.filter((r) => r.syncStatus !== 'synced');
+    ? getDb().records.filter((r) => ids.includes(r.id) || ids.includes(r.certificateId))
+    : getDb().records.filter((r) => r.syncStatus !== 'synced');
 
   if (targets.length === 0) {
-    return res.json({ ok: true, pushed: 0, failed: 0, results: [], records: db.records });
+    return res.json({ ok: true, pushed: 0, failed: 0, results: [], records: getDb().records });
   }
 
   let pushed = 0;
@@ -897,7 +924,7 @@ app.post('/api/sheet/push', requireAuth, async (req, res) => {
 
   for (const record of targets) {
     try {
-      await pushRecordToWebhook(webhookUrl, record, db.settings.sheetName);
+      await pushRecordToWebhook(webhookUrl, record, getDb().settings.sheetName);
       record.syncStatus = 'synced';
       record.lastSyncedAt = new Date().toISOString();
       record.syncError = null;
@@ -911,12 +938,12 @@ app.post('/api/sheet/push', requireAuth, async (req, res) => {
     }
   }
 
-  saveDb();
-  res.json({ ok: failed === 0, pushed, failed, results, records: db.records });
+  await saveDb();
+  res.json({ ok: failed === 0, pushed, failed, results, records: getDb().records });
 });
 
 app.post('/api/sheet/test-webhook', requireAuth, async (req, res) => {
-  const webhookUrl = String(req.body?.webhookUrl || db.settings.webhookUrl || '').trim();
+  const webhookUrl = String(req.body?.webhookUrl || getDb().settings.webhookUrl || '').trim();
   if (!webhookUrl) {
     return res.status(400).json({ ok: false, error: 'Please enter a Google Apps Script Webhook URL.' });
   }
@@ -949,6 +976,15 @@ if (fs.existsSync(DIST_DIR)) {
 
 app.use('/api', (_req, res) => {
   res.status(404).json({ error: 'API endpoint not found.' });
+});
+
+app.use((error, _req, res, next) => {
+  if (res.headersSent) return next(error);
+  if (error instanceof StateConflictError) {
+    return res.status(409).json({ error: error.message });
+  }
+  console.error('[api] Request failed:', error.name);
+  return res.status(500).json({ error: 'The request could not be completed.' });
 });
 
 export { app };
